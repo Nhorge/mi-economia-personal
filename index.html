@@ -156,6 +156,7 @@ select{background-image:linear-gradient(45deg,transparent 50%,var(--tinta2) 50%)
 .dos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .op{display:flex;align-items:center;gap:12px;min-height:44px;cursor:pointer}
 .acc{display:grid;gap:10px}
+.fijo{position:sticky;bottom:0;background:var(--sup);padding:10px 0;margin-bottom:-10px;border-top:1px solid var(--linea);z-index:1}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));max-width:608px;margin:0 auto;background:#0b2a24;color:#fff;border:1px solid #2c665b;border-radius:14px;display:flex;align-items:center;gap:8px;padding:6px 6px 6px 16px;box-shadow:0 6px 24px #0006;z-index:5}
 .toast span{flex:1;min-width:0;overflow-wrap:anywhere}
 .toast button{min-height:44px;padding:0 14px;border:0;background:none;color:var(--lima);font-weight:700}
@@ -401,7 +402,7 @@ function proyectar(){
       const e=m.tipo==="ingreso";if(e)f.plan+=monto;else f.planSale+=monto;
       if(!hecho){if(e)f.entra+=monto;else f.sale+=monto}
     }
-    f.entra=r2(f.entra);f.sale=r2(f.sale);s=f.fin=r2(s+f.entra-f.sale);meses.push(f);
+    f.entra=r2(f.entra);f.sale=r2(f.sale);f.plan=r2(f.plan);f.planSale=r2(f.planSale);s=f.fin=r2(s+f.entra-f.sale);meses.push(f);
   }
   return meses;
 }
@@ -471,7 +472,7 @@ function pintarGrafico(){
   });
   const g=$("#grafico");g.innerHTML=`<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">${s}</svg>`;
   g.setAttribute("aria-label","Gráfico de barras del saldo a fin de mes. Usa las flechas para recorrer los meses; los montos también están en Detalle por mes.");
-  const f=P[sel<0?n-1:sel];$("#lectura").innerHTML=`<span>${cap(nomMes(f.i))}</span><b class="num${color(f.fin)}">${din(f.fin)}</b>`;
+  const f=P[sel<0?n-1:sel];$("#lectura").innerHTML=`<span>${cap(nomMes(f.i))}</span><b class="num${color(f.fin)}">${din(f.fin)}</b><small class="nota num" style="flex-basis:100%">Entra ${din(f.plan)} · Sale ${din(f.planSale)}${extra(f)?" · Incluye "+extra(f):""}</small>`;
 }
 function pintarReal(){
   const h=aYm(mesHoy()),ks=[...new Set([...Object.keys(S.plan),...Object.keys(S.real)])].filter(k=>k<=h).sort().reverse(),con=ks.filter(k=>S.real[k]!==undefined);
@@ -536,10 +537,20 @@ function formula(x,p){
   }
   return l.map(t=>`<p>${t}</p>`).join("");
 }
+/* Dice si un pago está sumado en la proyección y, si no, por qué. */
+function estado(x,p){
+  if(x.tipo==="sueldo"||x.espera||x.i<mesHoy())return"";
+  const g=x.tipo==="grati";
+  if(!(g?p.sumaGrati:p.sumaCts&&p.ctsPct))return"No se suma a tu proyección";
+  if(!tc())return"No se suma: falta el tipo de cambio";
+  const f=P.find(q=>q.i===x.i);if(!f)return"Fuera de los "+S.periodo+" meses que estás viendo";
+  const it=f.items.find(q=>q.m.id===(g?"pl-grati":"pl-cts"));if(!it)return"";
+  return it.hecho?"Ya cobrada: está en tu saldo":"Sumado a "+MES[x.i%12]+": "+din(it.monto)+(!g&&p.ctsPct<100&&!it.cambiado?" ("+p.ctsPct+"%)":"");
+}
 function tarjetaPago(x,p,pref,primero){
   const t=x.tipo==="grati"?"Gratificación":x.tipo==="cts"?"CTS":"Sueldo neto",k=pref+x.tipo+x.i;
   const s=x.tipo==="grati"?`${x.m}/6 + bono`:x.tipo==="cts"?(x.espera?"pasa al siguiente depósito":T(x.m,x.d)):"";
-  return`<details data-k="${k}"${abiertos.has(k)?" open":""}${primero?' class="p1"':""}><summary><span>${t}<small>${s?cap(nomMes3(x.i))+" · "+s:"Desde "+nomMes3(x.i)}</small></span><b class="num">${sol(x.total)}</b></summary><div class="cuerpo formula num">${formula(x,p)}</div></details>`;
+  return`<details data-k="${k}"${abiertos.has(k)?" open":""}${primero?' class="p1"':""}><summary><span>${t}<small>${s?cap(nomMes3(x.i))+" · "+s:"Desde "+nomMes3(x.i)}</small>${pref==="p-"&&estado(x,p)?`<small>${estado(x,p)}</small>`:""}</span><b class="num">${sol(x.total)}</b></summary><div class="cuerpo formula num">${formula(x,p)}</div></details>`;
 }
 /* Sueldo neto: una fila por cada vez que cambia. */
 function tramosNeto(p,a,b){const o=[];let ant=null;for(let i=Math.max(a,aIdx(p.ingreso));i<=b;i++){const x=neto(p,i);if(ant===null||x.total!==ant)o.push(x);ant=x.total}return o}
@@ -554,15 +565,19 @@ function resultados(p,pref){
 }
 function pintarPlanilla(){
   const p=S.planilla;
-  $("#cPlanilla").innerHTML=`<h2 id="hPl">Gratificación y CTS</h2>`+(p?`<p class="nota">Ingreso ${fechaTxt(p.ingreso)}, sueldo bruto ${sol(p.sueldo)}. Toca un pago para ver su fórmula.</p>${resultados(p,"p-")}<button class="btn sec lleno" style="margin-top:12px" data-act="planilla">Editar datos de planilla</button>`
+  $("#cPlanilla").innerHTML=`<h2 id="hPl">Gratificación y CTS</h2>`+(p?`<p class="nota">Ingreso ${fechaTxt(p.ingreso)}, sueldo bruto ${sol(p.sueldo)}. Toca un pago para ver su fórmula.</p>${p.regimen!=="micro"&&!(p.sumaGrati&&p.sumaCts&&p.ctsPct)?`<div class="aviso" style="margin-top:10px">${!p.sumaGrati&&!(p.sumaCts&&p.ctsPct)?"Tu gratificación y tu CTS no se están sumando":!p.sumaGrati?"Tu gratificación no se está sumando":"Tu CTS no se está sumando"} a la proyección.<br><button class="btn" data-act="sumarTodo">Sumar</button></div>`:""}${resultados(p,"p-")}<button class="btn sec lleno" style="margin-top:12px" data-act="planilla">Editar datos de planilla</button>`
     :`<p class="nota" style="margin:4px 0 12px">Si estás en planilla en Perú, calcula tu gratificación, tu CTS y tu sueldo neto, y súmalos a la proyección.</p><button class="btn pri lleno" data-act="planilla">Calcular</button>`);
 }
+const ya=f=>r2(f.planSale-f.sale-(f.plan-f.entra)); // ajuste para no contar dos veces lo marcado
+const extra=f=>f.items.filter(x=>(x.m.id==="pl-grati"||x.m.id==="pl-cts")&&x.monto>0).map(x=>x.m.id==="pl-cts"?"CTS":"gratificación").join(" y ");
 function pintarDetalle(){
   const f0=P[0],tot=f0.items.length,he=f0.items.filter(x=>x.hecho).length;
   $("#detNota").textContent=tot?`Marca lo que ya pagaste o cobraste en ${MES[f0.i%12]} (${he} de ${tot}): ya está en tu saldo. Toca un monto para cambiarlo solo ese mes.`:"Aquí verás qué entra y qué sale cada mes.";
-  $("#detalle").innerHTML=P.map((f,j)=>`<details data-k="${j}"${abiertos.has(String(j))?" open":""}${j?"":' class="p1"'}><summary><span>${cap(nomMes(f.i))}<small class="num">+${n2(f.entra)} / −${n2(f.sale)}</small></span><b class="num${color(f.fin)}">${din(f.fin)}</b></summary><div class="cuerpo">
+  $("#detalle").innerHTML=P.map((f,j)=>`<details data-k="${j}"${abiertos.has(String(j))?" open":""}${j?"":' class="p1"'}><summary><span>${cap(nomMes(f.i))}<small class="num">+${n2(f.plan)} / −${n2(f.planSale)}</small>${extra(f)?`<small>Incluye ${extra(f)}</small>`:""}</span><b class="num${color(f.fin)}">${din(f.fin)}</b></summary><div class="cuerpo">
     <div class="linea"><span>${j?"Saldo inicial":"Saldo actual"}</span><span class="num${color(f.ini)}">${din(f.ini)}</span></div>
     ${f.items.length?`<ul class="lista">${f.items.map(x=>{const e=x.m.tipo==="ingreso";return`<li class="${x.hecho?"hecho":""}">${j?"":`<label class="marca"><input type="checkbox" data-hecho="${x.m.id}"${x.hecho?" checked":""} aria-label="${esc(x.m.nombre)}: ya ${e?"cobrado":"pagado"}"></label>`}<button class="fila" data-act="mes" data-id="${x.m.id}" data-j="${j}"><span>${esc(x.m.nombre)}${x.hecho||x.cambiado?`<small>${[x.hecho?(e?"Ya cobrado":"Ya pagado"):"",x.cambiado?"Monto cambiado este mes":""].filter(Boolean).join(" · ")}</small>`:""}</span><b class="num">${e?"+":"−"}${n2(x.monto)}</b></button></li>`}).join("")}</ul>`:`<p class="nota">Sin movimientos.</p>`}
+    ${f.items.length?`<div class="linea tot"><span>Total que entra</span><span class="num">+${n2(f.plan)}</span></div><div class="linea"><span>Total que sale</span><span class="num">−${n2(f.planSale)}</span></div>`:""}
+    ${f.items.some(x=>x.hecho)?`<div class="linea"><span>Lo que marcaste (ya está en tu saldo)</span><span class="num">${ya(f)<0?"−":"+"}${n2(ya(f))}</span></div>`:""}
     <div class="linea tot"><span>Saldo a fin de mes</span><span class="num${color(f.fin)}">${din(f.fin)}</span></div></div></details>`).join("");
 }
 
@@ -649,14 +664,23 @@ function hojaPlanilla(){
     <details><summary><span>Sueldo mínimo (RMV) usado</span></summary><div class="cuerpo"><div id="rmvT"></div>
       <p class="nota" style="margin:8px 0">Falta el decreto que fije desde cuándo sube a S/ 1,300. Cuando salga, agrégalo aquí.</p>
       <div style="display:grid;gap:12px">${selMes("rmv","Rige desde",null)}${campo("rmvV","Nuevo monto (S/)","",DEC)}<button type="button" class="btn sec" data-act="rmvMas">Agregar a la tabla</button></div></div></details>
-    <div class="acc"><button class="btn pri lleno">Guardar y sumar a la proyección</button>${S.planilla?`<button type="button" class="btn pel lleno" data-act="plFuera">Quitar planilla</button>`:""}</div>`,()=>{
+    ${S.planilla?`<button type="button" class="btn pel lleno" data-act="plFuera">Quitar planilla</button>`:""}
+    <div class="fijo"><button class="btn pri lleno">Guardar y sumar a la proyección</button></div>`,()=>{
     const x=leerPl();if(!fechaOk(x.ingreso))return mal("ingreso","Elige tu fecha de ingreso");
     if(!(x.sueldo>0))return mal("sueldo","Escribe tu sueldo bruto");
     if(!(x.otros>=0))return mal("otros","Escribe un monto o déjalo vacío");
     if(F("cambio")&&!(x.cambio>0))return mal("cambio","Escribe el tipo de cambio, por ejemplo 3.45");
     cerrar();cambiar("Planilla guardada",()=>{S.planilla=x})});
-  D.firstChild.oninput=actPl;actPl();
+  D.querySelector(".cab [data-act=cerrar]").dataset.act="cerrarPl";
+  D.firstChild.oninput=actPl;actPl();plAntes=leerPlTxt();
 }
+let plAntes="";const leerPlTxt=()=>JSON.stringify(leerPl());
+function hojaSalir(x){
+  hoja("¿Guardar los cambios?",`<p>Si no guardas, tu gratificación, tu CTS y tu sueldo neto no se sumarán con estos datos.</p><div class="acc"><button class="btn pri lleno">Guardar y sumar</button><button type="button" class="btn lleno" data-act="salir">Salir sin guardar</button></div>`,()=>{
+    if(S.moneda!=="S/"&&!(x.cambio>0))x.cambio=0;if(!(x.otros>=0))x.otros=0;cerrar();cambiar("Planilla guardada",()=>{S.planilla=x})});
+}
+/* Cerrar tocando fuera, con Esc o con el botón Atrás: pregunta igual que la X. */
+function pedirCierre(){const b=D.querySelector("[data-act=cerrarPl]");b?ACT.cerrarPl():cerrar()}
 function leerPl(){const o=val("otros").trim(),c=F("cambio")?parseFloat(val("cambio").trim().replace(",",".")):S.planilla?.cambio||0;
   return{ingreso:val("ingreso"),sueldo:leerNum(val("sueldo")),asig:val("asig")==="1",pension:val("pension"),comision:val("comision"),salud:val("salud"),regimen:val("regimen"),otros:o?leerNum(o):0,sumaGrati:F("sumaGrati").checked,sumaCts:F("sumaCts").checked,sumaSueldo:F("sumaSueldo").checked,ctsPct:+val("ctsPct"),cambio:isFinite(c)?c:0}}
 function actPl(){
@@ -700,6 +724,10 @@ const ACT={
   real(b){hojaReal(b.dataset.k)},
   realFuera(b){cerrar();cambiar("Saldo real quitado",()=>{delete S.real[b.dataset.k]})},
   replan(){cerrar();cambiar("Proyección del mes actualizada",()=>{S.plan[P[0].k]={fin:P[0].fin,fecha:hoyISO()}})},
+  sumarTodo(){cambiar("Sumado a la proyección",()=>{const p=S.planilla;p.sumaGrati=p.sumaCts=true;if(!p.ctsPct)p.ctsPct=50})},
+  cerrarPl(){if(leerPlTxt()===plAntes)return cerrar();const x=leerPl();if(!fechaOk(x.ingreso)||!(x.sueldo>0))return cerrar();
+    hojaSalir(x)},
+  salir:cerrar,
   plFuera(){cerrar();cambiar("Planilla quitada",()=>{S.planilla=null;for(const i of["pl-sueldo","pl-grati","pl-cts"]){delete S.cambios[i];delete S.hechos[i]}})},
   borrar(){hoja("¿Borrar todos los datos?",`<p>Se borrarán el saldo, los movimientos y la planilla de este dispositivo.</p><div class="acc"><button class="btn pel lleno">Borrar todo</button><button type="button" class="btn lleno" data-act="cerrar">Cancelar</button></div>`,()=>{cerrar();cambiar("Datos borrados",()=>{S=nuevo()})})},
   rmvMas(){const v=leerNum(val("rmvV"));if(!(v>0))return mal("rmvV","Escribe el nuevo monto");const d=leerMes("rmv");cambiar("",()=>{S.rmvExtra=[...S.rmvExtra.filter(r=>r.desde!==d),{desde:d,valor:v}]});F("rmvV").value="";actPl()},
@@ -709,7 +737,8 @@ document.addEventListener("click",e=>{const b=e.target.closest("[data-act]");if(
 D.addEventListener("submit",e=>{e.preventDefault();alEnviar&&alEnviar()});
 let abajoFuera=false;
 D.addEventListener("pointerdown",e=>abajoFuera=e.target===D);
-D.addEventListener("click",e=>{if(e.target===D&&abajoFuera)cerrar()});
+D.addEventListener("click",e=>{if(e.target===D&&abajoFuera)pedirCierre()});
+D.addEventListener("cancel",e=>{e.preventDefault();pedirCierre()});
 document.addEventListener("toggle",e=>{const k=e.target.dataset?.k;if(k)e.target.open?abiertos.add(k):abiertos.delete(k)},true);
 document.addEventListener("change",e=>{const t=e.target;
   if(t.dataset.hecho){const id=t.dataset.hecho;cambiar(t.checked?"Marcado: ya no se suma este mes":"Desmarcado: se vuelve a sumar",()=>ponerHecho(id,P[0].k,t.checked));document.querySelector(`[data-hecho="${id}"]`)?.focus()}
